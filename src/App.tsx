@@ -12,6 +12,7 @@ const About = lazy(() => import("./pages/About"));
 const Members = lazy(() => import("./pages/Members"));
 const Events = lazy(() => import("./pages/Events"));
 const Projects = lazy(() => import("./pages/Projects"));
+const ProjectDetail = lazy(() => import("./pages/ProjectDetail"));
 const Gallery = lazy(() => import("./pages/Gallery"));
 const Support = lazy(() => import("./pages/Support"));
 const NotFound = lazy(() => import("./pages/NotFound"));
@@ -52,6 +53,7 @@ const App = () => (
               <Route path="/clani" element={<Members />} />
               <Route path="/dogodki" element={<Events />} />
               <Route path="/projekti" element={<Projects />} />
+              <Route path="/projekti/:slug" element={<ProjectDetail />} />
               <Route path="/orodja" element={<Tools />} />
               <Route path="/galerija" element={<Gallery />} />
               <Route path="/podprite-nas" element={<Support />} />

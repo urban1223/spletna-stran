@@ -4,6 +4,8 @@ import type { Event } from "@/data/events-data";
 import { members as legacyMembers } from "@/data/members-data";
 import { deleteMember, getMembers, migrateMemberImages, saveMember, type AdminMember } from "@/lib/members-api";
 import { deleteEvent, getAdminSession, getEvents, loginAdmin, logoutAdmin, saveEvent } from "@/lib/events-api";
+import type { Project } from "@/data/projects-data";
+import { deleteProject, getProjects, saveProject } from "@/lib/projects-api";
 import {
   addNewsImage,
   createNews,
@@ -291,7 +293,7 @@ export default function AdminDodajaj() {
   const [showPreview, setShowPreview] = useState(false);
   const [notice, setNotice] = useState("");
   const [copyNotice, setCopyNotice] = useState("");
-  const [activeTab, setActiveTab] = useState<"events" | "gallery" | "members" | "news">("events");
+  const [activeTab, setActiveTab] = useState<"events" | "projects" | "gallery" | "members" | "news">("events");
   const [members, setMembers] = useState<AdminMember[]>([]);
   const [memberForm, setMemberForm] = useState<MemberForm>(emptyMemberForm);
   const [editingMemberSlug, setEditingMemberSlug] = useState<string | null>(null);
@@ -309,19 +311,43 @@ export default function AdminDodajaj() {
   const [newsDraft, setNewsDraft] = useState<NewsDraft>(emptyNewsDraft);
   const [newsNotice, setNewsNotice] = useState("");
   const [savingNews, setSavingNews] = useState(false);
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [projectDraft, setProjectDraft] = useState<Project>({
+    slug: "",
+    title: "",
+    shortDescription: "",
+    fullDescription: "",
+    category: "education",
+    dateText: "",
+    timeText: "",
+    location: "",
+    performers: "",
+    imageData: null,
+    fee: "",
+    reservationEnabled: false,
+    registrationOptions: [],
+    past: false,
+    sortOrder: 0,
+    cta: "Več o projektu",
+    link: "",
+  });
+  const [editingProjectSlug, setEditingProjectSlug] = useState<string | null>(null);
+  const [projectNotice, setProjectNotice] = useState("");
+  const [savingProject, setSavingProject] = useState(false);
 
   useEffect(() => {
     getAdminSession()
       .then((session) => {
         setAuthenticated(session.authenticated);
         if (session.authenticated) {
-          return Promise.all([getEvents(), getGallery(), getMembers(), getNews(true)]).then(([loadedEvents, loadedGallery, loadedMembers, loadedNews]) =>
+          return Promise.all([getEvents(), getGallery(), getMembers(), getNews(true), getProjects()]).then(([loadedEvents, loadedGallery, loadedMembers, loadedNews, loadedProjects]) =>
             ensureManagedMembers(loadedMembers).then((managedMembers) =>
               migrateMemberImages().then(() => getMembers()).then((migratedMembers) => {
             setEvents(loadedEvents);
             setGalleryAlbums(loadedGallery);
             setMembers(migratedMembers);
             setNews(loadedNews);
+            setProjects(loadedProjects);
           })));
         }
         return undefined;
@@ -423,6 +449,91 @@ export default function AdminDodajaj() {
       .finally(() => setSaving(false));
   };
 
+  const startNewProject = () => {
+    setProjectDraft({
+      slug: "",
+      title: "",
+      shortDescription: "",
+      fullDescription: "",
+      category: "education",
+      dateText: "",
+      timeText: "",
+      location: "",
+      performers: "",
+      imageData: null,
+      fee: "",
+      reservationEnabled: false,
+      registrationOptions: [],
+      past: false,
+      sortOrder: projects.length,
+      cta: "Več o projektu",
+      link: "",
+    });
+    setEditingProjectSlug(null);
+    setProjectNotice("Obrazec za nov projekt je pripravljen.");
+  };
+
+  const editProject = (project: Project) => {
+    setProjectDraft({ ...project, imageData: project.imageData || null, registrationOptions: project.registrationOptions || [] });
+    setEditingProjectSlug(project.slug);
+    setProjectNotice(`Urejaš projekt »${project.title}«.`);
+  };
+
+  const updateProject = (key: keyof Project, value: string | boolean | number | string[] | null) => {
+    setProjectDraft((current) => ({ ...current, [key]: value }));
+    setProjectNotice("");
+  };
+
+  const handleProjectImage = (file: File) => {
+    if (file.size > 5 * 1024 * 1024) {
+      setProjectNotice("Slika je prevelika. Največja dovoljena velikost je 5 MB.");
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => updateProject("imageData", typeof reader.result === "string" ? reader.result : null);
+    reader.readAsDataURL(file);
+  };
+
+  const handleProjectSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const generatedSlug = slugify(projectDraft.title);
+    const payload: Project = {
+      ...projectDraft,
+      slug: projectDraft.slug.trim() || generatedSlug,
+      cta: projectDraft.cta?.trim() || "Več o projektu",
+      link: projectDraft.link?.trim() || null,
+    };
+    if (!payload.slug) {
+      setProjectNotice("Določite naslov ali URL slug projekta.");
+      return;
+    }
+    setSavingProject(true);
+    saveProject(payload, editingProjectSlug || undefined)
+      .then(({ project: savedProject }) => {
+        setProjects((current) => {
+          const withoutSaved = current.filter((item) => item.slug !== savedProject.slug && item.slug !== editingProjectSlug);
+          return [...withoutSaved, savedProject].sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0));
+        });
+        queryClient.invalidateQueries({ queryKey: ["projects"] });
+        setProjectNotice(editingProjectSlug ? "Projekt je uspešno posodobljen." : "Projekt je uspešno dodan.");
+        startNewProject();
+      })
+      .catch((error: Error) => setProjectNotice(`Shranjevanje ni uspelo: ${error.message}`))
+      .finally(() => setSavingProject(false));
+  };
+
+  const handleProjectDelete = (project: Project) => {
+    if (!window.confirm(`Ali res želiš izbrisati projekt »${project.title}«? Tega dejanja ni mogoče razveljaviti.`)) return;
+    deleteProject(project.slug)
+      .then(() => {
+        setProjects((current) => current.filter((item) => item.slug !== project.slug));
+        queryClient.invalidateQueries({ queryKey: ["projects"] });
+        if (editingProjectSlug === project.slug) startNewProject();
+        setProjectNotice(`Projekt »${project.title}« je izbrisan.`);
+      })
+      .catch((error: Error) => setProjectNotice(`Brisanje ni uspelo: ${error.message}`));
+  };
+
   const handleLogin = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setLoginError("");
@@ -431,12 +542,13 @@ export default function AdminDodajaj() {
         queryClient.invalidateQueries({ queryKey: ["events"] });
         setAuthenticated(true);
         setPassword("");
-        return Promise.all([getEvents(), getMembers(), getNews(true)]).then(([loadedEvents, loadedMembers, loadedNews]) =>
+        return Promise.all([getEvents(), getMembers(), getNews(true), getProjects()]).then(([loadedEvents, loadedMembers, loadedNews, loadedProjects]) =>
           ensureManagedMembers(loadedMembers).then(() =>
             migrateMemberImages().then(() => getMembers()).then((migratedMembers) => {
           setEvents(loadedEvents);
           setMembers(migratedMembers);
           setNews(loadedNews);
+          setProjects(loadedProjects);
         })));
       })
       .catch((error: Error) => setLoginError(error.message || "Prijava ni uspela."));
@@ -449,6 +561,7 @@ export default function AdminDodajaj() {
       setGalleryAlbums([]);
       setMembers([]);
       setNews([]);
+      setProjects([]);
     });
   };
 
@@ -1314,6 +1427,13 @@ export default function AdminDodajaj() {
             Uredi koncert
           </button>
           <button
+            className={`admin-button ${activeTab === "projects" ? "admin-gold" : "admin-secondary"}`}
+            type="button"
+            onClick={() => setActiveTab("projects")}
+          >
+            Uredi projekte
+          </button>
+          <button
             className={`admin-button ${activeTab === "gallery" ? "admin-gold" : "admin-secondary"}`}
             type="button"
             onClick={() => setActiveTab("gallery")}
@@ -1525,6 +1645,182 @@ export default function AdminDodajaj() {
             <p style={{ marginBottom: 0, color: "hsl(45 85% 75%)", fontSize: 13, lineHeight: 1.5 }}>
               {PERSISTENCE_WARNING}
             </p>
+          </section>
+        )}
+
+        {activeTab === "projects" && (
+          <section className="admin-card">
+            <div style={{ display: "flex", justifyContent: "space-between", gap: 12, flexWrap: "wrap", marginBottom: 15 }}>
+              <h2 style={{ margin: 0, fontSize: 21 }}>Projekti in izobraževanja ({projects.length})</h2>
+              <button className="admin-button admin-gold" type="button" onClick={startNewProject}>
+                + Nov projekt
+              </button>
+            </div>
+            {projectNotice && <div role="status" style={{ color: "hsl(45 85% 75%)", marginBottom: 14 }}>{projectNotice}</div>}
+
+            <form onSubmit={handleProjectSubmit} className="admin-card" style={{ display: "grid", gap: 14, marginBottom: 18 }}>
+              <h3 style={{ margin: 0 }}>{editingProjectSlug ? "Uredi projekt" : "Dodaj projekt"}</h3>
+              <div className="admin-grid">
+                <label style={labelStyle}>
+                  Naslov projekta *
+                  <input
+                    style={inputStyle}
+                    required
+                    value={projectDraft.title}
+                    onChange={(e) => {
+                      const title = e.target.value;
+                      setProjectDraft((current) => ({
+                        ...current,
+                        title,
+                        slug: editingProjectSlug ? current.slug : slugify(title),
+                      }));
+                      setProjectNotice("");
+                    }}
+                  />
+                </label>
+                <label style={labelStyle}>
+                  URL slug *
+                  <input
+                    style={inputStyle}
+                    required
+                    value={projectDraft.slug}
+                    onChange={(e) => setProjectDraft((current) => ({ ...current, slug: slugify(e.target.value) }))}
+                  />
+                </label>
+                <label style={labelStyle}>
+                  Vrsta
+                  <select
+                    style={inputStyle}
+                    value={projectDraft.category}
+                    onChange={(e) => updateProject("category", e.target.value)}
+                  >
+                    <option value="education">Izobraževanje</option>
+                    <option value="research">Raziskovalni projekt</option>
+                  </select>
+                </label>
+                <label style={labelStyle}>
+                  Vrstni red prikaza
+                  <input
+                    style={inputStyle}
+                    type="number"
+                    value={projectDraft.sortOrder || 0}
+                    onChange={(e) => updateProject("sortOrder", Number(e.target.value))}
+                  />
+                </label>
+                <label style={labelStyle}>
+                  Datum
+                  <input style={inputStyle} value={projectDraft.dateText || ""} onChange={(e) => updateProject("dateText", e.target.value)} />
+                </label>
+                <label style={labelStyle}>
+                  Ura
+                  <input style={inputStyle} value={projectDraft.timeText || ""} onChange={(e) => updateProject("timeText", e.target.value)} />
+                </label>
+                <label style={labelStyle}>
+                  Lokacija
+                  <input style={inputStyle} value={projectDraft.location || ""} onChange={(e) => updateProject("location", e.target.value)} />
+                </label>
+                <label style={labelStyle}>
+                  Mentorji / izvajalci
+                  <input style={inputStyle} value={projectDraft.performers || ""} onChange={(e) => updateProject("performers", e.target.value)} />
+                </label>
+                <label style={labelStyle}>
+                  Kotizacija
+                  <input style={inputStyle} value={projectDraft.fee || ""} onChange={(e) => updateProject("fee", e.target.value)} />
+                </label>
+                <label style={labelStyle}>
+                  Gumb / klic k dejanju
+                  <input style={inputStyle} value={projectDraft.cta || ""} onChange={(e) => updateProject("cta", e.target.value)} />
+                </label>
+                <label style={labelStyle}>
+                  Zunanja ali notranja povezava
+                  <input style={inputStyle} value={projectDraft.link || ""} onChange={(e) => updateProject("link", e.target.value)} />
+                </label>
+                <label style={labelStyle}>
+                  Naslovna slika
+                  <input
+                    style={inputStyle}
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (file) handleProjectImage(file);
+                    }}
+                  />
+                </label>
+              </div>
+              {projectDraft.imageData && (
+                <img src={projectDraft.imageData} alt="Predogled naslovne slike projekta" style={{ width: 180, height: 110, objectFit: "cover", borderRadius: 8 }} />
+              )}
+              <label style={labelStyle}>
+                Kratek opis za kartico *
+                <textarea
+                  style={{ ...inputStyle, resize: "vertical" }}
+                  required
+                  rows={3}
+                  value={projectDraft.shortDescription}
+                  onChange={(e) => updateProject("shortDescription", e.target.value)}
+                />
+              </label>
+              <label style={labelStyle}>
+                Celotno besedilo za podstran
+                <textarea
+                  style={{ ...inputStyle, resize: "vertical" }}
+                  rows={8}
+                  value={projectDraft.fullDescription}
+                  onChange={(e) => updateProject("fullDescription", e.target.value)}
+                />
+              </label>
+              <label style={labelStyle}>
+                Dodatne možnosti prijavnega obrazca — ločene z novimi vrsticami
+                <textarea
+                  style={{ ...inputStyle, resize: "vertical" }}
+                  rows={3}
+                  value={(projectDraft.registrationOptions || []).join("\n")}
+                  onChange={(e) => updateProject("registrationOptions", e.target.value.split("\n").map((option) => option.trim()).filter(Boolean))}
+                />
+              </label>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 18 }}>
+                <label style={{ ...labelStyle, gridTemplateColumns: "18px auto", alignItems: "center" }}>
+                  <input type="checkbox" checked={Boolean(projectDraft.reservationEnabled)} onChange={(e) => updateProject("reservationEnabled", e.target.checked)} />
+                  Omogoči prijavni obrazec
+                </label>
+                <label style={{ ...labelStyle, gridTemplateColumns: "18px auto", alignItems: "center" }}>
+                  <input type="checkbox" checked={Boolean(projectDraft.past)} onChange={(e) => updateProject("past", e.target.checked)} />
+                  Označi kot pretekli projekt
+                </label>
+              </div>
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                <button className="admin-button admin-gold" type="submit" disabled={savingProject}>
+                  {savingProject ? "Shranjevanje…" : "Shrani projekt"}
+                </button>
+                <button className="admin-button admin-secondary" type="button" onClick={startNewProject}>
+                  Počisti
+                </button>
+              </div>
+            </form>
+
+            {[...projects].sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0)).map((project) => (
+              <div className="admin-event" key={project.slug}>
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ color: "hsl(45 85% 65%)", fontSize: 12, marginBottom: 4 }}>
+                    Vrstni red: {project.sortOrder || 0} · {project.category === "research" ? "Raziskovalni projekt" : "Izobraževanje"}
+                  </div>
+                  <div style={{ fontSize: 16, fontWeight: 750, overflowWrap: "anywhere" }}>{project.title}</div>
+                  <div style={{ color: "hsl(220 8% 68%)", fontSize: 13, marginTop: 4 }}>/{project.slug}</div>
+                </div>
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                  <button className="admin-button admin-secondary" type="button" onClick={() => editProject(project)}>Uredi projekt</button>
+                  <button
+                    className="admin-button admin-secondary"
+                    type="button"
+                    onClick={() => handleProjectDelete(project)}
+                    style={{ color: "hsl(0 75% 75%)", borderColor: "hsl(0 45% 35%)" }}
+                  >
+                    Izbriši
+                  </button>
+                </div>
+              </div>
+            ))}
           </section>
         )}
 

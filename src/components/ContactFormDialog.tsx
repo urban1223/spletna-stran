@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   Dialog,
   DialogContent,
@@ -17,22 +17,34 @@ import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 interface ContactFormDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  type?: "continua" | "prigode" | "baroque";
+  type?: "continua" | "prigode" | "baroque" | "project";
+  projectTitle?: string;
+  projectOptions?: string[];
+  projectFee?: string;
 }
 
 const WEB3FORMS_ACCESS_KEY = import.meta.env.VITE_WEB3FORMS_ACCESS_KEY;
 
-const ContactFormDialog = ({ open, onOpenChange, type = "continua" }: ContactFormDialogProps) => {
+const ContactFormDialog = ({
+  open,
+  onOpenChange,
+  type = "continua",
+  projectTitle,
+  projectOptions = [],
+  projectFee,
+}: ContactFormDialogProps) => {
   const titles = {
     continua: "Prijava na tečaj bassa continua",
     prigode: "Povpraševanje – Prigode palčka Piščalčka",
     baroque: "Prijava – Uvod v baročno literaturo",
+    project: `Prijava – ${projectTitle || "Izobraževanje"}`,
   };
 
   const defaultSubjects = {
     continua: "Prijava – Tečaj bassa continua",
     prigode: "Povpraševanje – Prigode palčka Piščalčka",
     baroque: "Prijava – Uvod v baročno literaturo – delavnica s Hagar Girsai",
+    project: `Prijava – ${projectTitle || "Izobraževanje"}`,
   };
 
   const [name, setName] = useState("");
@@ -42,8 +54,16 @@ const ContactFormDialog = ({ open, onOpenChange, type = "continua" }: ContactFor
   const [participation, setParticipation] = useState("Aktivno sodelovanje – individualna ura");
   const [sending, setSending] = useState(false);
 
+  useEffect(() => {
+    if (type === "project") {
+      setParticipation(projectOptions[0] || "Prijava");
+    } else if (type === "baroque") {
+      setParticipation("Aktivno sodelovanje – individualna ura");
+    }
+  }, [type, projectTitle, projectOptions]);
+
   const handleSend = async () => {
-    if (!name.trim() || !email.trim() || (type !== "baroque" && !message.trim())) {
+    if (!name.trim() || !email.trim() || (!["baroque", "project"].includes(type) && !message.trim())) {
       toast.error("Prosimo, izpolnite vsa obvezna polja.");
       return;
     }
@@ -61,9 +81,11 @@ const ContactFormDialog = ({ open, onOpenChange, type = "continua" }: ContactFor
           name: name.trim(),
           email: email.trim(),
           subject: subject.trim() || defaultSubjects[type],
-          message: type === "baroque"
-            ? `Prijava na izobraževanje: Uvod v baročno literaturo – delavnica s Hagar Girsai\nTermin: Sobota, 28. november 2026, ob 9.30\nLokacija: Mladinski center Vič, Ljubljana\nNačin sodelovanja: ${participation}\nKotizacija: 20 €`
-            : message.trim(),
+          message: type === "project"
+            ? `Prijava na projekt: ${projectTitle || ""}\nNačin sodelovanja: ${participation}${projectFee ? `\nKotizacija: ${projectFee}` : ""}`
+            : type === "baroque"
+              ? `Prijava na izobraževanje: Uvod v baročno literaturo – delavnica s Hagar Girsai\nTermin: Sobota, 28. november 2026, ob 9.30\nLokacija: Mladinski center Vič, Ljubljana\nNačin sodelovanja: ${participation}\nKotizacija: 20 €`
+              : message.trim(),
           from_name: "Nova Akademija - Spletna stran",
         }),
       });
@@ -145,7 +167,7 @@ const ContactFormDialog = ({ open, onOpenChange, type = "continua" }: ContactFor
             />
           </div>
 
-          {type === "baroque" ? (
+          {type === "baroque" || type === "project" ? (
             <div className="space-y-3">
               <Label className="text-foreground">
                 Način sodelovanja <span className="text-accent">*</span>
@@ -155,22 +177,37 @@ const ContactFormDialog = ({ open, onOpenChange, type = "continua" }: ContactFor
                 onValueChange={setParticipation}
                 className="gap-3"
               >
-                <div className="flex items-center space-x-3 rounded-lg border border-border p-3">
-                  <RadioGroupItem value="Aktivno sodelovanje – individualna ura" id="baroque-active" />
-                  <Label htmlFor="baroque-active" className="cursor-pointer text-foreground">
-                    Aktivno sodelovanje – individualna ura
-                  </Label>
-                </div>
-                <div className="flex items-center space-x-3 rounded-lg border border-border p-3">
-                  <RadioGroupItem value="Pasivno poslušanje" id="baroque-passive" />
-                  <Label htmlFor="baroque-passive" className="cursor-pointer text-foreground">
-                    Pasivno poslušanje
-                  </Label>
-                </div>
+                {(type === "baroque"
+                  ? ["Aktivno sodelovanje – individualna ura", "Pasivno poslušanje"]
+                  : projectOptions.length
+                    ? projectOptions
+                    : ["Prijava"]
+                ).map((option, index) => (
+                  <div
+                    key={option}
+                    className="flex items-center space-x-3 rounded-lg border border-border p-3 transition-colors data-[state=checked]:border-accent"
+                  >
+                    <RadioGroupItem
+                      value={option}
+                      id={`project-option-${index}`}
+                      className="border-muted-foreground text-accent data-[state=checked]:border-accent data-[state=checked]:bg-accent data-[state=checked]:text-accent-foreground"
+                    />
+                    <Label htmlFor={`project-option-${index}`} className="cursor-pointer text-foreground">
+                      {option}
+                    </Label>
+                  </div>
+                ))}
               </RadioGroup>
-              <p className="text-sm text-muted-foreground">
-                Kotizacija je v obeh primerih <span className="font-semibold text-foreground">20 €</span>.
-              </p>
+              {type === "baroque" && (
+                <p className="text-sm text-muted-foreground">
+                  Kotizacija je v obeh primerih <span className="font-semibold text-foreground">20 €</span>.
+                </p>
+              )}
+              {type === "project" && projectFee && (
+                <p className="text-sm text-muted-foreground">
+                  Kotizacija: <span className="font-semibold text-foreground">{projectFee}</span>.
+                </p>
+              )}
             </div>
           ) : (
             <div className="space-y-2">

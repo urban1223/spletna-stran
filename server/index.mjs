@@ -102,6 +102,9 @@ const sendSitemap = (response) => {
   const news = database
     .prepare("SELECT slug, date(updated_at) AS lastmod FROM news WHERE published = 1 ORDER BY sort_order ASC, id ASC")
     .all();
+  const projects = database
+    .prepare("SELECT slug, date(updated_at) AS lastmod, past FROM projects WHERE published = 1 ORDER BY sort_order ASC")
+    .all();
   const staticUrls = [
     { path: "/", lastmod: new Date().toISOString().slice(0, 10), changefreq: "weekly", priority: "1.0" },
     { path: "/dogodki", lastmod: new Date().toISOString().slice(0, 10), changefreq: "weekly", priority: "0.9" },
@@ -124,6 +127,12 @@ const sendSitemap = (response) => {
       lastmod: item.lastmod || new Date().toISOString().slice(0, 10),
       changefreq: "weekly",
       priority: "0.8",
+    })),
+    ...projects.map((project) => ({
+      path: `/projekti/${project.slug}`,
+      lastmod: project.lastmod || new Date().toISOString().slice(0, 10),
+      changefreq: "monthly",
+      priority: Boolean(project.past) ? "0.5" : "0.8",
     })),
   ];
   const body = `<?xml version="1.0" encoding="UTF-8"?>
@@ -548,6 +557,52 @@ const eventValues = (body) => [
   body.reservation ? 1 : 0,
   body.past ? 1 : 0,
 ];
+
+const validateProject = (body) => {
+  if (
+    !body ||
+    typeof body !== "object" ||
+    typeof body.slug !== "string" ||
+    !body.slug.trim() ||
+    typeof body.title !== "string" ||
+    !body.title.trim()
+  ) {
+    return "Missing required project fields";
+  }
+  if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(body.slug)) return "Invalid slug";
+  if (body.registrationOptions !== undefined && !Array.isArray(body.registrationOptions)) {
+    return "Invalid registration options";
+  }
+  return null;
+};
+
+const serializeProject = (project) => {
+  let registrationOptions = [];
+  try {
+    registrationOptions = JSON.parse(project.registration_options || "[]");
+  } catch {
+    registrationOptions = [];
+  }
+  return {
+    slug: project.slug,
+    title: project.title,
+    shortDescription: project.short_description,
+    fullDescription: project.full_description,
+    category: project.category,
+    dateText: project.date_text,
+    timeText: project.time_text,
+    location: project.location,
+    performers: project.performers,
+    imageData: project.image_data,
+    fee: project.fee,
+    reservationEnabled: Boolean(project.reservation_enabled),
+    registrationOptions,
+    past: Boolean(project.past),
+    sortOrder: Number(project.sort_order),
+    cta: project.cta,
+    link: project.link,
+  };
+};
 
 const sendFile = async (response, filePath) => {
   const fileStats = await stat(filePath);
@@ -1600,6 +1655,141 @@ const server = createServer(async (request, response) => {
       }
     }
     return;
+  }
+
+  if ((requestUrl.pathname === "/api/projects" || requestUrl.pathname.startsWith("/api/projects/")) && request.method !== "GET") {
+    if (!isAuthenticated(request)) {
+      sendJson(response, 401, { error: "Authentication required" });
+      return;
+    }
+
+    try {
+      if (request.method === "DELETE" && requestUrl.pathname.startsWith("/api/projects/")) {
+        const slug = decodeURIComponent(requestUrl.pathname.slice("/api/projects/".length));
+        const result = database.prepare("DELETE FROM projects WHERE slug = ?").run(slug);
+        if (result.changes === 0) {
+          sendJson(response, 404, { error: "Not found" });
+          return;
+        }
+        sendJson(response, 200, { deleted: true, slug });
+        return;
+      }
+
+      const body = await readJsonBody(request);
+      const errorMessage = validateProject(body);
+      if (errorMessage) {
+        sendJson(response, 400, { error: errorMessage });
+        return;
+      }
+
+      const values = [
+        body.slug.trim(),
+        body.title.trim(),
+        (body.shortDescription || "").trim(),
+        (body.fullDescription || "").trim(),
+        body.category === "research" ? "research" : "education",
+        (body.dateText || "").trim(),
+        (body.timeText || "").trim(),
+        (body.location || "").trim(),
+        (body.performers || "").trim(),
+        body.imageData || null,
+        (body.fee || "").trim(),
+        body.reservationEnabled ? 1 : 0,
+        JSON.stringify(Array.isArray(body.registrationOptions) ? body.registrationOptions : []),
+        body.past ? 1 : 0,
+        Number.isFinite(Number(body.sortOrder)) ? Number(body.sortOrder) : 0,
+        (body.cta || "Več o projektu").trim(),
+        body.link?.trim() || null,
+      ];
+
+      if (request.method === "POST" && requestUrl.pathname === "/api/projects") {
+        database.prepare(
+          `INSERT INTO projects
+           (slug, title, short_description, full_description, category, date_text, time_text, location,
+            performers, image_data, fee, reservation_enabled, registration_options, past, sort_order, cta, link, published, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, CURRENT_TIMESTAMP)`,
+        ).run(...values);
+        const project = database.prepare("SELECT * FROM projects WHERE slug = ?").get(body.slug.trim());
+        sendJson(response, 201, { project: serializeProject(project) });
+        return;
+      }
+
+      if (request.method === "PUT" && requestUrl.pathname.startsWith("/api/projects/")) {
+        const slug = decodeURIComponent(requestUrl.pathname.slice("/api/projects/".length));
+        const result = database.prepare(
+          `UPDATE projects SET slug = ?, title = ?, short_description = ?, full_description = ?, category = ?, date_text = ?, time_text = ?,
+           location = ?, performers = ?, image_data = ?, fee = ?, reservation_enabled = ?, registration_options = ?, past = ?,
+           sort_order = ?, cta = ?, link = ?, updated_at = CURRENT_TIMESTAMP
+           WHERE slug = ?`,
+        ).run(
+          body.slug.trim(),
+          body.title.trim(),
+          (body.shortDescription || "").trim(),
+          (body.fullDescription || "").trim(),
+          body.category === "research" ? "research" : "education",
+          (body.dateText || "").trim(),
+          (body.timeText || "").trim(),
+          (body.location || "").trim(),
+          (body.performers || "").trim(),
+          body.imageData || null,
+          (body.fee || "").trim(),
+          body.reservationEnabled ? 1 : 0,
+          JSON.stringify(Array.isArray(body.registrationOptions) ? body.registrationOptions : []),
+          body.past ? 1 : 0,
+          Number.isFinite(Number(body.sortOrder)) ? Number(body.sortOrder) : 0,
+          (body.cta || "Več o projektu").trim(),
+          body.link?.trim() || null,
+          slug,
+        );
+        if (result.changes === 0) {
+          sendJson(response, 404, { error: "Not found" });
+          return;
+        }
+        const project = database.prepare("SELECT * FROM projects WHERE slug = ?").get(body.slug.trim());
+        sendJson(response, 200, { project: serializeProject(project) });
+        return;
+      }
+    } catch (error) {
+      if (error instanceof SyntaxError) {
+        sendJson(response, 400, { error: "Invalid JSON" });
+        return;
+      }
+      if (error?.code === "SQLITE_CONSTRAINT_PRIMARYKEY") {
+        sendJson(response, 409, { error: "A project with this slug already exists" });
+        return;
+      }
+      console.error("Project write failed:", error);
+      sendJson(response, 500, { error: "Unable to save project" });
+      return;
+    }
+  }
+
+  if (requestUrl.pathname === "/api/projects") {
+    const projects = database
+      .prepare("SELECT * FROM projects WHERE published = 1 ORDER BY sort_order ASC, title COLLATE NOCASE ASC")
+      .all()
+      .map(serializeProject);
+    sendJson(response, 200, projects, { cacheControl: "public, max-age=30, stale-while-revalidate=60" });
+    return;
+  }
+
+  if (requestUrl.pathname.startsWith("/api/projects/")) {
+    try {
+      const slug = decodeURIComponent(requestUrl.pathname.slice("/api/projects/".length));
+      const project = database.prepare("SELECT * FROM projects WHERE slug = ? AND published = 1").get(slug);
+      if (!project) {
+        sendJson(response, 404, { error: "Not found" });
+        return;
+      }
+      sendJson(response, 200, serializeProject(project), { cacheControl: "public, max-age=30, stale-while-revalidate=60" });
+      return;
+    } catch (error) {
+      if (error instanceof URIError) {
+        sendJson(response, 400, { error: "Invalid URL" });
+        return;
+      }
+      throw error;
+    }
   }
 
   if ((requestUrl.pathname === "/api/events" || requestUrl.pathname.startsWith("/api/events/")) && request.method !== "GET") {
