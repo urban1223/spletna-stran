@@ -8,7 +8,7 @@ import ContactFormDialog from "@/components/ContactFormDialog";
 const Projects = () => {
   const [contactDialogOpen, setContactDialogOpen] = useState(false);
   const navigate = useNavigate();
-const [dialogType, setDialogType] = useState<"continua" | "prigode">("continua");
+  const [dialogType, setDialogType] = useState<"continua" | "prigode" | "baroque">("continua");
 
   return (
     <div className="min-h-screen py-20">
@@ -33,6 +33,53 @@ const [dialogType, setDialogType] = useState<"continua" | "prigode">("continua")
          
 
           <div className="grid md:grid-cols-2 gap-6">
+            {/* === UVOD V BAROČNO LITERATURO === */}
+            <Card className="p-8 bg-card border-border flex flex-col h-full">
+              <div className="flex-grow">
+                <h3 className="text-2xl font-bold text-accent mb-4">
+                  Uvod v baročno literaturo – delavnica s Hagar Girsai
+                </h3>
+
+                <p className="text-muted-foreground leading-relaxed mb-6 text-justify">
+                  V soboto, 28. novembra 2026, bomo v Mladinskem centru Vič gostili Hagar Girsai,
+                  ki bo vodila delavnico <span className="italic">Uvod v baročno literaturo</span>.
+                  Delavnica je namenjena vsem ljubiteljem glasbe, tako glasbenikom kot drugim
+                  zainteresiranim, ne glede na predhodno glasbeno znanje ali izkušnje.
+                </p>
+
+                <p className="text-muted-foreground leading-relaxed mb-6 text-justify">
+                  Srečanje se bo začelo s približno 30-minutno skupinsko predstavitvijo baročne
+                  glasbene literature. Sledilo bo individualno delo z mentorico, pri katerem bodo
+                  udeleženci lahko aktivno sodelovali ali delavnico spremljali kot pasivni poslušalci.
+                  Ob koncu bo namenjen čas skupni debati, vprašanjem in izmenjavi mnenj.
+                </p>
+
+                <div className="space-y-2 mb-6">
+                  <p><span className="font-semibold text-foreground">Mentorica:</span> <span className="text-muted-foreground">Hagar Girsai</span></p>
+                  <p><span className="font-semibold text-foreground">Termin:</span> <span className="text-muted-foreground">Sobota, 28. november 2026, ob 9.30</span></p>
+                  <p><span className="font-semibold text-foreground">Lokacija:</span> <span className="text-muted-foreground">Mladinski center Vič, Ljubljana</span></p>
+                  <p><span className="font-semibold text-foreground">Način sodelovanja:</span> <span className="text-muted-foreground">Individualno delo z mentorico ali pasivno poslušanje.</span></p>
+                  <p><span className="font-semibold text-foreground">Namenjeno:</span> <span className="text-muted-foreground">Vsem zainteresiranim, predhodno glasbeno znanje ni potrebno.</span></p>
+                  <p><span className="font-semibold text-foreground">Kotizacija:</span> <span className="text-muted-foreground">20 €</span></p>
+                </div>
+
+                <p className="text-muted-foreground leading-relaxed mb-6 text-justify">
+                  Udeleženci bodo po končanem izobraževanju prejeli potrdilo o udeležbi.
+                  Kotizacija se poravna na podlagi računa, ki ga udeleženci prejmejo na izobraževanju.
+                </p>
+              </div>
+
+              <Button
+                className="w-full bg-accent text-accent-foreground hover:bg-accent/90"
+                onClick={() => {
+                  setDialogType("baroque");
+                  setContactDialogOpen(true);
+                }}
+              >
+                PRIJAVA NA DELAVNICO
+              </Button>
+            </Card>
+
             <Card className="p-8 bg-card border-border flex flex-col h-full">
               <h3 className="text-2xl font-bold text-accent">
                 Tečaj bassa continua
