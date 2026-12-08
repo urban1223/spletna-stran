@@ -68,6 +68,7 @@ const NewsDetail = () => {
           height="700"
           fetchPriority="high"
           className="h-56 w-full object-cover sm:h-72"
+          style={{ objectPosition: news.heroPosition || "50% 50%" }}
         />
       )}
       <div className="container mx-auto max-w-4xl px-6 py-10 sm:px-12 sm:py-14">

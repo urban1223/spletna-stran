@@ -75,6 +75,7 @@ database.exec(`
     detail_description TEXT NOT NULL DEFAULT '',
     hero_data TEXT,
     hero_alt TEXT NOT NULL DEFAULT '',
+    hero_position TEXT NOT NULL DEFAULT '50% 50%',
     links_json TEXT NOT NULL DEFAULT '[]',
     sort_order INTEGER NOT NULL DEFAULT 0,
     published INTEGER NOT NULL DEFAULT 1,
@@ -163,6 +164,12 @@ try {
 
 try {
   database.exec("ALTER TABLE news ADD COLUMN slug TEXT");
+} catch (error) {
+  if (!String(error?.message || "").includes("duplicate column name")) throw error;
+}
+
+try {
+  database.exec("ALTER TABLE news ADD COLUMN hero_position TEXT NOT NULL DEFAULT '50% 50%'");
 } catch (error) {
   if (!String(error?.message || "").includes("duplicate column name")) throw error;
 }

@@ -43,6 +43,7 @@ const NewsArchive = () => {
                     height="450"
                     sizes="(max-width: 768px) 100vw, 50vw"
                     className="aspect-video h-auto w-full object-cover"
+                    style={{ objectPosition: item.heroPosition || "50% 50%" }}
                   />
                 )}
                 <div className="p-6">

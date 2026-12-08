@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type CSSProperties, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type PointerEvent } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import type { Event } from "@/data/events-data";
 import { members as legacyMembers } from "@/data/members-data";
@@ -12,6 +12,7 @@ import {
   deleteNews,
   deleteNewsImage,
   getNews,
+  reorderNews,
   updateNews,
   updateNewsImage,
   type NewsItem,
@@ -91,6 +92,7 @@ const emptyNewsDraft: NewsDraft = {
   detailDescription: "",
   heroData: null,
   heroAlt: "",
+  heroPosition: "50% 50%",
   images: [],
   links: [],
 };
@@ -311,6 +313,10 @@ export default function AdminDodajaj() {
   const [newsDraft, setNewsDraft] = useState<NewsDraft>(emptyNewsDraft);
   const [newsNotice, setNewsNotice] = useState("");
   const [savingNews, setSavingNews] = useState(false);
+  const [reorderingNews, setReorderingNews] = useState(false);
+  const heroCropRef = useRef<HTMLDivElement>(null);
+  const heroImageRef = useRef<HTMLImageElement>(null);
+  const heroDragRef = useRef<{ pointerId: number; clientX: number; clientY: number; x: number; y: number } | null>(null);
   const [projects, setProjects] = useState<Project[]>([]);
   const [projectDraft, setProjectDraft] = useState<Project>({
     slug: "",
@@ -793,7 +799,9 @@ export default function AdminDodajaj() {
         queryClient.invalidateQueries({ queryKey: ["news"] });
         setNews((current) => {
           const withoutSaved = current.filter((item) => item.id !== saved.id);
-          return [...withoutSaved, saved];
+          return current.some((item) => item.id === saved.id)
+            ? current.map((item) => (item.id === saved.id ? saved : item))
+            : [saved, ...withoutSaved];
         });
         setNewsDraft(saved);
         setNewsNotice("Aktualna novica je shranjena in objavljena.");
@@ -806,8 +814,9 @@ export default function AdminDodajaj() {
     try {
       const data = await resizeImage(file);
       updateNewsDraft("heroData", data);
+      updateNewsDraft("heroPosition", "50% 50%");
       if (!newsDraft.heroAlt) updateNewsDraft("heroAlt", file.name.replace(/\.[^.]+$/, ""));
-      setNewsNotice("Glavna slika je pripravljena. Klikni »Shrani novico«.");
+      setNewsNotice("Glavna slika je pripravljena. Povleci jo v želeni položaj in klikni »Shrani novico«.");
     } catch (error) {
       setNewsNotice(`Glavne slike ni mogoče pripraviti: ${(error as Error).message}`);
     }
@@ -861,6 +870,52 @@ export default function AdminDodajaj() {
         setNewsNotice("Aktualna novica je izbrisana.");
       })
       .catch((error: Error) => setNewsNotice(`Novice ni mogoče izbrisati: ${error.message}`));
+  };
+
+  const moveNews = (index: number, direction: "up" | "down") => {
+    const targetIndex = direction === "up" ? index - 1 : index + 1;
+    if (reorderingNews || targetIndex < 0 || targetIndex >= news.length) return;
+    const orderedNews = [...news];
+    [orderedNews[index], orderedNews[targetIndex]] = [orderedNews[targetIndex], orderedNews[index]];
+    setReorderingNews(true);
+    reorderNews(orderedNews.map((item) => item.id))
+      .then(({ news: reordered }) => {
+        setNews(reordered);
+        setNewsNotice("Vrstni red novic je shranjen.");
+      })
+      .catch((error: Error) => setNewsNotice(`Vrstnega reda ni mogoče shraniti: ${error.message}`))
+      .finally(() => setReorderingNews(false));
+  };
+
+  const handleHeroCropPointerDown = (event: PointerEvent<HTMLDivElement>) => {
+    const [x = "50%", y = "50%"] = newsDraft.heroPosition.split(" ");
+    event.currentTarget.setPointerCapture(event.pointerId);
+    heroDragRef.current = {
+      pointerId: event.pointerId,
+      clientX: event.clientX,
+      clientY: event.clientY,
+      x: Number.parseInt(x, 10),
+      y: Number.parseInt(y, 10),
+    };
+  };
+
+  const handleHeroCropPointerMove = (event: PointerEvent<HTMLDivElement>) => {
+    const drag = heroDragRef.current;
+    const stage = heroCropRef.current;
+    const image = heroImageRef.current;
+    if (!drag || drag.pointerId !== event.pointerId || !stage || !image?.naturalWidth || !image.naturalHeight) return;
+
+    const { width, height } = stage.getBoundingClientRect();
+    const scale = Math.max(width / image.naturalWidth, height / image.naturalHeight);
+    const overflowX = image.naturalWidth * scale - width;
+    const overflowY = image.naturalHeight * scale - height;
+    const x = overflowX > 0 ? Math.max(0, Math.min(100, drag.x - ((event.clientX - drag.clientX) / overflowX) * 100)) : 50;
+    const y = overflowY > 0 ? Math.max(0, Math.min(100, drag.y - ((event.clientY - drag.clientY) / overflowY) * 100)) : 50;
+    updateNewsDraft("heroPosition", `${Math.round(x)}% ${Math.round(y)}%`);
+  };
+
+  const handleHeroCropPointerUp = (event: PointerEvent<HTMLDivElement>) => {
+    if (heroDragRef.current?.pointerId === event.pointerId) heroDragRef.current = null;
   };
 
   const addNewsLink = () => updateNewsDraft("links", [...newsDraft.links, { label: "", url: "" }]);
@@ -1078,7 +1133,7 @@ export default function AdminDodajaj() {
       <div>
         <h2 style={{ margin: "0 0 8px", fontSize: 21 }}>Aktualno</h2>
         <p style={{ margin: 0, color: "hsl(220 8% 68%)", lineHeight: 1.5 }}>
-          Objavi največ 3 aktualne novice na prvi strani. Glavna slika je neobvezna in se prikaže na levi.
+          Prve tri novice so prikazane na prvi strani; ostale ostanejo v arhivu. Novo objavljena novica se samodejno uvrsti na vrh.
         </p>
       </div>
       <form onSubmit={saveNewsDraft} style={{ display: "grid", gap: 14 }}>
@@ -1124,10 +1179,30 @@ export default function AdminDodajaj() {
           </label>
         </div>
         {newsDraft.heroData && (
-          <img src={newsDraft.heroData} alt={newsDraft.heroAlt || "Predogled glavne slike"} style={{ maxHeight: 220, width: "100%", objectFit: "cover", borderRadius: 8 }} />
+          <div
+            ref={heroCropRef}
+            onPointerDown={handleHeroCropPointerDown}
+            onPointerMove={handleHeroCropPointerMove}
+            onPointerUp={handleHeroCropPointerUp}
+            onPointerCancel={handleHeroCropPointerUp}
+            role="group"
+            aria-label="Povleci sliko za izbiro izreza"
+            style={{ position: "relative", aspectRatio: "16 / 9", width: "100%", overflow: "hidden", borderRadius: 8, cursor: "grab", touchAction: "none" }}
+          >
+            <img
+              ref={heroImageRef}
+              src={newsDraft.heroData}
+              alt={newsDraft.heroAlt || "Predogled glavne slike"}
+              draggable={false}
+              style={{ width: "100%", height: "100%", objectFit: "cover", objectPosition: newsDraft.heroPosition || "50% 50%", pointerEvents: "none" }}
+            />
+            <span style={{ position: "absolute", right: 8, bottom: 8, borderRadius: 5, padding: "4px 8px", background: "hsl(220 20% 8% / 80%)", color: "white", fontSize: 12 }}>
+              Povleci za izbiro izreza
+            </span>
+          </div>
         )}
         <div style={{ display: "grid", gap: 10 }}>
-          <strong>Manjše slike v podrobnem pogledu (največ 5)</strong>
+          <strong>Manjše slike v podrobnem pogledu (največ 3)</strong>
           <label className="admin-button admin-secondary" style={{ width: "fit-content" }}>
             + Dodaj manjšo sliko
             <input
@@ -1201,10 +1276,15 @@ export default function AdminDodajaj() {
       </form>
       {newsNotice && <div role="status" style={{ color: "hsl(45 85% 75%)" }}>{newsNotice}</div>}
       <div style={{ display: "grid", gap: 12 }}>
-        {news.map((item) => (
+        {news.map((item, index) => (
           <article id={`admin-news-${item.id}`} key={item.id} className="admin-event">
             <div>
               <strong>{item.title}</strong>
+              {index < 3 && (
+                <span style={{ display: "inline-block", marginLeft: 8, color: "hsl(45 85% 75%)", fontSize: 12 }}>
+                  Prikazano na prvi strani
+                </span>
+              )}
               <div style={{ color: "hsl(220 8% 68%)", fontSize: 13, marginTop: 4 }}>{item.description}</div>
               <div style={{ color: "hsl(220 8% 68%)", fontSize: 13, marginTop: 6 }}>
                 Javna povezava:{" "}
@@ -1214,6 +1294,12 @@ export default function AdminDodajaj() {
               </div>
             </div>
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+              <button className="admin-button admin-secondary" type="button" onClick={() => moveNews(index, "up")} disabled={index === 0 || reorderingNews} aria-label={`Premakni novico »${item.title}« višje`}>
+                ↑
+              </button>
+              <button className="admin-button admin-secondary" type="button" onClick={() => moveNews(index, "down")} disabled={index === news.length - 1 || reorderingNews} aria-label={`Premakni novico »${item.title}« nižje`}>
+                ↓
+              </button>
               <button className="admin-button admin-secondary" type="button" onClick={() => editNews(item)}>Uredi</button>
               <button className="admin-button admin-secondary" type="button" onClick={() => deleteNewsItem(item)}>Izbriši</button>
             </div>

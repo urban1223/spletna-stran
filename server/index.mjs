@@ -701,12 +701,12 @@ const parseNewsLinks = (value) => {
 const getNews = (includeDetails = true) =>
   database
     .prepare(
-      `SELECT n.id, n.slug, n.title, n.description, n.detail_description, n.hero_data, n.hero_alt, n.links_json,
+      `SELECT n.id, n.slug, n.title, n.description, n.detail_description, n.hero_data, n.hero_alt, n.hero_position, n.links_json,
               n.created_at, n.updated_at${includeDetails ? ", i.id AS image_id, i.image_data, i.alt_text" : ""}
        FROM news n
        ${includeDetails ? "LEFT JOIN news_images i ON i.news_id = n.id" : ""}
        WHERE n.published = 1
-       ORDER BY n.sort_order ASC, n.id ASC${includeDetails ? ", i.sort_order ASC, i.id ASC" : ""}`,
+       ORDER BY n.sort_order DESC, n.id DESC${includeDetails ? ", i.sort_order ASC, i.id ASC" : ""}`,
     )
     .all()
     .reduce((items, row) => {
@@ -720,6 +720,7 @@ const getNews = (includeDetails = true) =>
           detailDescription: row.detail_description || row.description,
           heroData: row.hero_data,
           heroAlt: row.hero_alt,
+          heroPosition: row.hero_position || "50% 50%",
           links: parseNewsLinks(row.links_json),
           images: [],
           date: row.created_at,
@@ -749,6 +750,13 @@ const validateNews = (body) => {
   }
   if (body.heroData && Buffer.byteLength(body.heroData, "utf8") > 300 * 1024) return "News image is too large";
   if (body.heroAlt !== undefined && typeof body.heroAlt !== "string") return "News image description is invalid";
+  if (
+    body.heroPosition !== undefined &&
+    (typeof body.heroPosition !== "string" ||
+      !/^(?:100|[1-9]?\d)% (?:100|[1-9]?\d)%$/.test(body.heroPosition))
+  ) {
+    return "News image position is invalid";
+  }
   if (!Array.isArray(body.links) || body.links.length > 10) return "News links are invalid";
   if (
     body.links.some(
@@ -772,6 +780,7 @@ const newsValues = (body) => [
   body.detailDescription.trim(),
   body.heroData || null,
   (body.heroAlt || "").trim(),
+  body.heroPosition || "50% 50%",
   JSON.stringify(body.links.map((link) => ({ label: link.label.trim(), url: link.url.trim() }))),
 ];
 
@@ -854,6 +863,49 @@ const server = createServer(async (request, response) => {
     return;
   }
 
+  if (requestUrl.pathname === "/api/news/reorder" && request.method === "POST") {
+    if (!isAuthenticated(request)) {
+      sendJson(response, 401, { error: "Authentication required" });
+      return;
+    }
+    try {
+      const body = await readJsonBody(request);
+      const currentIds = database
+        .prepare("SELECT id FROM news WHERE published = 1 ORDER BY sort_order DESC, id DESC")
+        .all()
+        .map(({ id }) => Number(id));
+      if (
+        !Array.isArray(body?.orderedIds) ||
+        body.orderedIds.length !== currentIds.length ||
+        body.orderedIds.some((id) => !Number.isInteger(id)) ||
+        new Set(body.orderedIds).size !== currentIds.length ||
+        body.orderedIds.some((id) => !currentIds.includes(id))
+      ) {
+        sendJson(response, 400, { error: "News order is invalid" });
+        return;
+      }
+      database.exec("BEGIN");
+      try {
+        const updateOrder = database.prepare("UPDATE news SET sort_order = ? WHERE id = ?");
+        body.orderedIds.forEach((id, index) => updateOrder.run(body.orderedIds.length - index, id));
+        database.exec("COMMIT");
+      } catch (error) {
+        database.exec("ROLLBACK");
+        throw error;
+      }
+      sendJson(response, 200, { news: getNews() });
+      return;
+    } catch (error) {
+      if (error instanceof SyntaxError) {
+        sendJson(response, 400, { error: "Invalid JSON" });
+        return;
+      }
+      console.error("News reordering failed:", error);
+      sendJson(response, 500, { error: "Unable to reorder news" });
+      return;
+    }
+  }
+
   if (requestUrl.pathname === "/api/news" && request.method === "POST") {
     if (!isAuthenticated(request)) {
       sendJson(response, 401, { error: "Authentication required" });
@@ -866,17 +918,13 @@ const server = createServer(async (request, response) => {
         sendJson(response, 400, { error: errorMessage });
         return;
       }
-      const newsCount = database.prepare("SELECT COUNT(*) AS count FROM news WHERE published = 1").get().count;
-      if (newsCount >= 3) {
-        sendJson(response, 400, { error: "At most three news items can be published" });
-        return;
-      }
+      const maxSortOrder = database.prepare("SELECT COALESCE(MAX(sort_order), -1) AS value FROM news").get().value;
       const slug = uniqueNewsSlug(body.title);
       const result = database
         .prepare(
-          "INSERT INTO news (slug, title, description, detail_description, hero_data, hero_alt, links_json, sort_order) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+          "INSERT INTO news (slug, title, description, detail_description, hero_data, hero_alt, hero_position, links_json, sort_order) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
-        .run(slug, ...newsValues(body), newsCount);
+        .run(slug, ...newsValues(body), maxSortOrder + 1);
       sendJson(response, 201, { news: getNews().find((item) => item.id === Number(result.lastInsertRowid)) });
       return;
     } catch (error) {
@@ -929,7 +977,7 @@ const server = createServer(async (request, response) => {
         const slug = uniqueNewsSlug(body.title, newsId);
         const result = database
           .prepare(
-            "UPDATE news SET slug = ?, title = ?, description = ?, detail_description = ?, hero_data = ?, hero_alt = ?, links_json = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+            "UPDATE news SET slug = ?, title = ?, description = ?, detail_description = ?, hero_data = ?, hero_alt = ?, hero_position = ?, links_json = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
           )
           .run(slug, ...newsValues(body), newsId);
         if (result.changes === 0) {

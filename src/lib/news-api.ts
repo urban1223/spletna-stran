@@ -17,13 +17,14 @@ export type NewsItem = {
   detailDescription: string;
   heroData: string | null;
   heroAlt: string;
+  heroPosition: string;
   images: NewsImage[];
   links: NewsLink[];
   date?: string;
   updatedAt?: string;
 };
 
-export type NewsListItem = Pick<NewsItem, "id" | "slug" | "title" | "description" | "heroData" | "heroAlt" | "date" | "updatedAt">;
+export type NewsListItem = Pick<NewsItem, "id" | "slug" | "title" | "description" | "heroData" | "heroAlt" | "heroPosition" | "date" | "updatedAt">;
 
 const request = async <T>(path: string, options?: RequestInit): Promise<T> => {
   const response = await fetch(path, { ...options, credentials: "same-origin" });
@@ -72,8 +73,16 @@ export const updateNews = (news: NewsItem) =>
       detailDescription: news.detailDescription,
       heroData: news.heroData,
       heroAlt: news.heroAlt,
+      heroPosition: news.heroPosition,
       links: news.links,
     }),
+  });
+
+export const reorderNews = (orderedIds: number[]) =>
+  request<{ news: NewsItem[] }>("/api/news/reorder", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ orderedIds }),
   });
 
 export const deleteNews = (id: number) => request<{ deleted: boolean }>(`/api/news/${id}`, { method: "DELETE" });

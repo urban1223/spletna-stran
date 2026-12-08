@@ -177,6 +177,7 @@ const Home = () => {
                       height="450"
                       sizes="(max-width: 640px) 100vw, 40vw"
                       className="aspect-video h-full w-full object-cover"
+                      style={{ objectPosition: item.heroPosition || "50% 50%" }}
                     />
                   ) : (
                     <div className="aspect-video w-full bg-accent/10" aria-hidden="true" />
