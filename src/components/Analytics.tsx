@@ -16,33 +16,43 @@ const sendPageView = (path: string) => {
   window.gtag("config", MEASUREMENT_ID, { page_path: path });
 };
 
+const initializeAnalytics = () => {
+  if (getCookieConsent() !== "all") return;
+
+  if (typeof window.gtag !== "function") {
+    window.dataLayer = window.dataLayer || [];
+    window.gtag = (...args: unknown[]) => window.dataLayer.push(args);
+    window.gtag("js", new Date());
+    window.gtag("config", MEASUREMENT_ID, {
+      anonymize_ip: true,
+      send_page_view: false,
+    });
+  }
+
+  if (!document.getElementById("ga4-script")) {
+    const script = document.createElement("script");
+    script.id = "ga4-script";
+    script.async = true;
+    script.src = `https://www.googletagmanager.com/gtag/js?id=${MEASUREMENT_ID}`;
+    document.head.appendChild(script);
+  }
+};
+
 const Analytics = () => {
   const location = useLocation();
+  const pagePath = `${location.pathname}${location.search}`;
 
   useEffect(() => {
-    const loadAnalytics = () => {
-      if (getCookieConsent() !== "all" || document.getElementById("ga4-script")) return;
-      window.dataLayer = window.dataLayer || [];
-      window.gtag = (...args: unknown[]) => window.dataLayer.push(args);
-      window.gtag("js", new Date());
-      window.gtag("config", MEASUREMENT_ID, { anonymize_ip: true });
-
-      const script = document.createElement("script");
-      script.id = "ga4-script";
-      script.async = true;
-      script.src = `https://www.googletagmanager.com/gtag/js?id=${MEASUREMENT_ID}`;
-      document.head.appendChild(script);
+    const trackPageView = () => {
+      if (getCookieConsent() !== "all") return;
+      initializeAnalytics();
+      sendPageView(pagePath);
     };
 
-    loadAnalytics();
-    const handleConsent = () => loadAnalytics();
-    window.addEventListener("cookie-consent-changed", handleConsent);
-    return () => window.removeEventListener("cookie-consent-changed", handleConsent);
-  }, []);
-
-  useEffect(() => {
-    if (getCookieConsent() === "all") sendPageView(`${location.pathname}${location.search}`);
-  }, [location.pathname, location.search]);
+    trackPageView();
+    window.addEventListener("cookie-consent-changed", trackPageView);
+    return () => window.removeEventListener("cookie-consent-changed", trackPageView);
+  }, [pagePath]);
 
   useEffect(() => {
     const handleClick = (event: MouseEvent) => {
